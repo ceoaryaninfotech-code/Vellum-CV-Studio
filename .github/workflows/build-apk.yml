@@ -10,14 +10,21 @@ jobs:
       - name: Locate Android project
         shell: bash
         run: |
-          if [ -f Vellum-CV-Studio.zip ]; then
-            unzip -q Vellum-CV-Studio.zip -d "$RUNNER_TEMP/vellum"
-            echo "PROJECT=$RUNNER_TEMP/vellum/Vellum" >> "$GITHUB_ENV"
-          elif [ -f settings.gradle.kts ]; then
-            echo "PROJECT=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          ZIP=$(ls *.zip 2>/dev/null | grep -i vellum | head -n 1 || true)
+          if [ -n "$ZIP" ]; then
+            unzip -q "$ZIP" -d "$RUNNER_TEMP/vellum"
+            SEARCH="$RUNNER_TEMP/vellum"
           else
-            echo "PROJECT=$GITHUB_WORKSPACE/Vellum" >> "$GITHUB_ENV"
+            SEARCH="$GITHUB_WORKSPACE"
           fi
+          SETTINGS=$(find "$SEARCH" -maxdepth 4 -name settings.gradle.kts -not -path "*/node_modules/*" | head -n 1)
+          if [ -z "$SETTINGS" ]; then
+            echo "Could not find the Vellum project (settings.gradle.kts). Files in the repository:"
+            ls -la "$GITHUB_WORKSPACE"
+            exit 1
+          fi
+          echo "PROJECT=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+          echo "Using project at $(dirname "$SETTINGS")"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
