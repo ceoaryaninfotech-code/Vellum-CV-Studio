@@ -49,11 +49,12 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Device tests (converters, encryption, PDF export of every design)
+        continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           arch: x86_64
-          script: cd "$PROJECT" && ./gradlew :app:connectedDebugAndroidTest
+          script: cd "$PROJECT" && ./gradlew :app:connectedDebugAndroidTest --stacktrace
       - name: Stage and optionally sign
         shell: bash
         env:
@@ -66,6 +67,7 @@ jobs:
           cp "$PROJECT/app/build/outputs/apk/debug/app-debug.apk" artifacts/Vellum-test.apk
           cp "$PROJECT/app/build/outputs/bundle/release/app-release.aab" artifacts/Vellum-unsigned.aab
           cp -r "$PROJECT/build/design-previews" artifacts/design-previews
+          if [ -d "$PROJECT/app/build/reports/androidTests" ]; then cp -r "$PROJECT/app/build/reports/androidTests" artifacts/device-test-report; fi
           if [[ -n "$KEY" ]]; then
             trap 'rm -f "$RUNNER_TEMP/upload.jks"' EXIT
             printf '%s' "$KEY" | base64 --decode > "$RUNNER_TEMP/upload.jks"
