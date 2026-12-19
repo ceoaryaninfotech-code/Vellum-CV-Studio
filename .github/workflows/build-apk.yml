@@ -1,0 +1,73 @@
+name: Build Vellum 5
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Locate Android project
+        shell: bash
+        run: |
+          if [ -f Vellum-CV-Studio.zip ]; then
+            unzip -q Vellum-CV-Studio.zip -d "$RUNNER_TEMP/vellum"
+            echo "PROJECT=$RUNNER_TEMP/vellum/Vellum" >> "$GITHUB_ENV"
+          elif [ -f settings.gradle.kts ]; then
+            echo "PROJECT=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          else
+            echo "PROJECT=$GITHUB_WORKSPACE/Vellum" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install platform
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"'
+      - name: Unit tests, debug APK, release bundle and device tests
+        env:
+          ORG_GRADLE_PROJECT_privacyUrl: ${{ vars.FOLIO_PRIVACY_URL }}
+        run: |
+          cd "$PROJECT"
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:bundleRelease :app:assembleDebugAndroidTest
+      - name: Render every design to PNG (desktop verification)
+        run: |
+          cd "$PROJECT"
+          bash verification/render_designs.sh build/design-previews
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Device tests (converters, encryption, PDF export of every design)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: cd "$PROJECT" && ./gradlew :app:connectedDebugAndroidTest
+      - name: Stage and optionally sign
+        shell: bash
+        env:
+          KEY: ${{ secrets.FOLIO_UPLOAD_KEY_BASE64 }}
+          STORE_PASS: ${{ secrets.FOLIO_STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.FOLIO_KEY_PASSWORD }}
+          ALIAS_NAME: ${{ secrets.FOLIO_KEY_ALIAS }}
+        run: |
+          mkdir -p artifacts
+          cp "$PROJECT/app/build/outputs/apk/debug/app-debug.apk" artifacts/Vellum-test.apk
+          cp "$PROJECT/app/build/outputs/bundle/release/app-release.aab" artifacts/Vellum-unsigned.aab
+          cp -r "$PROJECT/build/design-previews" artifacts/design-previews
+          if [[ -n "$KEY" ]]; then
+            trap 'rm -f "$RUNNER_TEMP/upload.jks"' EXIT
+            printf '%s' "$KEY" | base64 --decode > "$RUNNER_TEMP/upload.jks"
+            jarsigner -keystore "$RUNNER_TEMP/upload.jks" -storepass:env STORE_PASS -keypass:env KEY_PASS -signedjar artifacts/Vellum-Play.aab artifacts/Vellum-unsigned.aab "$ALIAS_NAME"
+            jarsigner -verify artifacts/Vellum-Play.aab
+            rm artifacts/Vellum-unsigned.aab
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vellum-5-Android
+          path: artifacts/
+          if-no-files-found: error
